@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sổ khách hàng</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3f1;--card:#fff;--ink:#14302b;--line:#b7c9c3;--go:#08705c}
+@media(prefers-color-scheme:dark){:root{--bg:#10201d;--card:#19302b;--ink:#e8f2ef;--line:#3c5a52;--go:#1b8a73}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,sans-serif}
+form{max-width:480px;margin:auto}
+label{display:block;margin-top:14px;font-weight:600}
+input,textarea,button{box-sizing:border-box;width:100%;margin-top:6px;padding:13px;font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+button{background:var(--go);border-color:var(--go);color:#fff;font-weight:700}
+button:disabled{opacity:.5}
+img{max-width:100%;margin-top:8px;border-radius:8px}
+#add{position:fixed;right:20px;bottom:calc(20px + env(safe-area-inset-bottom));width:64px;height:64px;border-radius:50%;font-size:34px;padding:0;box-shadow:0 3px 10px #0006}
+#results{padding-bottom:100px}
+article{background:var(--card);border-radius:8px;padding:12px;margin-top:12px}
+article a{display:inline-block;margin:8px 14px 0 0;padding:8px 0;color:inherit;font-weight:600}
+article a.go{display:block;padding:13px;border-radius:8px;background:var(--go);color:#fff;text-align:center;text-decoration:none}
+#find{max-width:480px;margin:auto}
+#msg{min-height:1.4em;font-weight:600}
+</style>
+</head>
+<body>
+<section id="find">
+  <label id="pinBox" hidden>Mã bí mật (nhập xong bấm Return)<input id="pin" type="password"></label>
+  <input id="q" type="search" placeholder="Tên, SĐT hoặc số nhà" aria-label="Tìm khách">
+  <p id="status" role="status"></p>
+  <div id="results"></div>
+</section>
+<button type="button" id="add" aria-label="Thêm khách mới">+</button>
+<form id="f" hidden>
+  <button type="button" id="back">Quay lại tìm kiếm</button>
+  <h2>Thêm khách hàng</h2>
+  <label>Ảnh nhà khách<input id="file" type="file" accept="image/*" capture="environment"></label>
+  <img id="preview" hidden alt="Ảnh đã chụp">
+  <button type="button" id="gps">Lấy vị trí hiện tại</button>
+  <div id="pos">Chưa có vị trí</div>
+  <label>Tên khách<input id="name"></label>
+  <label>Số điện thoại<input id="phone" type="tel" required></label>
+  <label>Số nhà / địa chỉ<input id="address" required></label>
+  <label>Ghi chú<textarea id="note" rows="2"></textarea></label>
+  <button id="save">Lưu khách hàng</button>
+  <p id="msg" role="status"></p>
+</form>
+<script>
+// DÁN LINK WEB APP (đuôi /exec) VÀO ĐÂY
+const API = 'https://script.google.com/macros/s/AKfycbycByRk3A-QC9c7_uAU8gmnaS6kHLEuqguGOApnSOMO3VVLhBESxtYe3OPStHIao0oe/exec';
+
+const $ = id => document.getElementById(id);
+let photo = '', lat = '', lng = '', id = newId(), loading = false;
+function newId(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+try { $('pin').value = localStorage.getItem('pin') || ''; } catch(e) {}
+
+function locate(){
+  $('pos').textContent = 'Đang lấy vị trí…';
+  navigator.geolocation.getCurrentPosition(p => {
+    lat = p.coords.latitude; lng = p.coords.longitude;
+    $('pos').textContent = 'Đã có vị trí, sai số khoảng ' + Math.round(p.coords.accuracy) + ' m';
+  }, () => $('pos').textContent = 'Không lấy được vị trí. Bật GPS, cho phép trình duyệt rồi bấm lại.',
+  { enableHighAccuracy:true, timeout:20000, maximumAge:0 });
+}
+$('gps').onclick = locate;
+
+// Thu nhỏ ảnh để gửi nhanh khi dùng 4G
+$('file').onchange = () => {
+  const file = $('file').files[0];
+  photo = ''; $('preview').hidden = true;
+  if (!file) return;
+  loading = true;
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = img.width * k; c.height = img.height * k;
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/jpeg', 0.75);
+    photo = url.split(',')[1];
+    $('preview').src = url; $('preview').hidden = false;
+    URL.revokeObjectURL(img.src); loading = false;
+  };
+  img.onerror = () => { loading = false; $('msg').textContent = 'Không đọc được ảnh, chụp lại nhé.'; };
+  img.src = URL.createObjectURL(file);
+  if (!lat) locate();
+};
+
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  if (loading) { $('msg').textContent = 'Ảnh đang xử lý, đợi chút rồi bấm lại.'; return; }
+  if (!lat && !confirm('Chưa có vị trí. Vẫn lưu?')) return;
+  $('save').disabled = true;
+  $('msg').textContent = 'Đang lưu…';
+  const data = { id, photo, lat, lng };
+  for (const k of ['name','phone','address','note','pin']) data[k] = $(k).value.trim();
+  try {
+    const res = await fetch(API, { method:'POST', body: JSON.stringify(data) });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error);
+    try { localStorage.setItem('pin', data.pin); } catch(e) {}
+    $('f').reset();
+    photo = lat = lng = ''; id = newId();
+    $('preview').hidden = true; $('pos').textContent = 'Chưa có vị trí';
+    view(false); await load();
+    $('status').textContent = 'Đã lưu khách hàng.';
+  } catch (err) {
+    $('msg').textContent = 'Chưa lưu được: ' + err.message + '. Giữ trang này và bấm lưu lại.';
+  }
+  $('save').disabled = false;
+};
+
+let rows = [];
+// Gõ không dấu vẫn tìm được
+const plain = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase();
+
+function link(box, text, href, cls){
+  const a = document.createElement('a');
+  a.textContent = text; a.href = href; a.className = cls || '';
+  box.append(a);
+}
+
+function show(){
+  const q = plain($('q').value.trim());
+  if (!q) { $('results').replaceChildren(); $('status').textContent = ''; return; }
+  const found = rows.filter(r => plain([r.name, r.phone, r.address].join(' | ')).includes(q));
+  $('status').textContent = found.length ? found.length + ' khách' : 'Không tìm thấy khách nào.';
+  $('results').replaceChildren(...found.slice(0, 50).map(r => {
+    const box = document.createElement('article');
+    for (const t of [r.name, r.address, r.phone, r.note]) if (t) {
+      const d = document.createElement('div'); d.textContent = t; box.append(d);
+    }
+    const dest = r.lat && r.lng ? r.lat.replace(',','.') + ',' + r.lng.replace(',','.') : r.address;
+    link(box, r.lat && r.lng ? 'Chỉ đường' : 'Chỉ đường theo địa chỉ',
+      'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest), 'go');
+    if (r.phone) link(box, 'Gọi', 'tel:' + r.phone.replace(/[^0-9+]/g,''));
+    if (r.photo) link(box, 'Xem ảnh', r.photo);
+    return box;
+  }));
+}
+$('q').oninput = show;
+
+async function load(){
+  const pin = $('pin').value.trim();
+  if (!pin) { $('pinBox').hidden = false; $('status').textContent = 'Nhập mã bí mật để bắt đầu.'; return; }
+  $('status').textContent = 'Đang tải danh sách…';
+  try {
+    const res = await fetch(API, { method:'POST', body: JSON.stringify({ action:'list', pin }) });
+    const out = await res.json();
+    if (!out.ok) throw new Error(out.error);
+    try { localStorage.setItem('pin', pin); } catch(e) {}
+    rows = out.rows; $('pinBox').hidden = true; show();
+  } catch (err) {
+    $('status').textContent = 'Không tải được: ' + err.message + '. Kiểm tra mã và mạng rồi mở lại trang.';
+    $('pinBox').hidden = false;
+  }
+}
+
+function view(adding){
+  $('f').hidden = !adding; $('find').hidden = adding; $('add').hidden = adding;
+  scrollTo(0, 0);
+}
+$('add').onclick = () => { $('msg').textContent = ''; view(true); };
+$('back').onclick = () => { view(false); load(); };
+$('pin').onchange = load;
+load();
+</script>
+</body>
+</html>
