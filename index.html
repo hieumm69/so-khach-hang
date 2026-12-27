@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sổ khách hàng</title>
 <style>
+[hidden]{display:none!important}
+.acts{display:flex;gap:16px;margin-top:12px}
+.acts a,.acts button,#back{display:flex;align-items:center;justify-content:center;width:52px;height:52px;margin:0;padding:0;border-radius:50%;background:var(--go);color:#fff}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+article img{display:block;width:100%;max-height:220px;object-fit:cover}
 :root{color-scheme:light dark;--bg:#eef3f1;--card:#fff;--ink:#14302b;--line:#b7c9c3;--go:#08705c}
 @media(prefers-color-scheme:dark){:root{--bg:#10201d;--card:#19302b;--ink:#e8f2ef;--line:#3c5a52;--go:#1b8a73}}
 body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:17px/1.4 system-ui,sans-serif}
@@ -32,8 +37,8 @@ article a.go{display:block;padding:13px;border-radius:8px;background:var(--go);c
 </section>
 <button type="button" id="add" aria-label="Thêm khách mới">+</button>
 <form id="f" hidden>
-  <button type="button" id="back">Quay lại tìm kiếm</button>
-  <h2>Thêm khách hàng</h2>
+  <button type="button" id="back" aria-label="Quay lại"><svg viewBox="0 0 24 24"><path d="M19 12H5m6-7-7 7 7 7"/></svg></button>
+  <h2 id="title">Thêm khách hàng</h2>
   <label>Ảnh nhà khách<input id="file" type="file" accept="image/*" capture="environment"></label>
   <img id="preview" hidden alt="Ảnh đã chụp">
   <button type="button" id="gps">Lấy vị trí hiện tại</button>
@@ -47,10 +52,11 @@ article a.go{display:block;padding:13px;border-radius:8px;background:var(--go);c
 </form>
 <script>
 // DÁN LINK WEB APP (đuôi /exec) VÀO ĐÂY
-const API = 'https://script.google.com/macros/s/AKfycbxTMDdT31PPHHFTo-XBhaxtzlCjuhmTvf4C5gsclfTgFPLklJBm2ZpqeOvg3zky81Eh/exec';
+const API = 'https://script.google.com/macros/s/AKfycbxSoCESorvvl6zy5nEPcB5TDv1sRJg_nQ19B0EnKU__nswBUGOHvYQVqKcd0SWAPsM9/exec';
 
 const $ = id => document.getElementById(id);
-let photo = '', lat = '', lng = '', id = newId(), loading = false;
+let photo = '', lat = '', lng = '', id = newId(), loading = false, editing = false;
+const photos = {};
 function newId(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
 try { $('pin').value = localStorage.getItem('pin') || ''; } catch(e) {}
 
@@ -83,16 +89,16 @@ $('file').onchange = () => {
   };
   img.onerror = () => { loading = false; $('msg').textContent = 'Không đọc được ảnh, chụp lại nhé.'; };
   img.src = URL.createObjectURL(file);
-  if (!lat) locate();
+  if (!lat && !editing) locate();
 };
 
 $('f').onsubmit = async e => {
   e.preventDefault();
   if (loading) { $('msg').textContent = 'Ảnh đang xử lý, đợi chút rồi bấm lại.'; return; }
-  if (!lat && !confirm('Chưa có vị trí. Vẫn lưu?')) return;
+  if (!editing && !lat && !confirm('Chưa có vị trí. Vẫn lưu?')) return;
   $('save').disabled = true;
   $('msg').textContent = 'Đang lưu…';
-  const data = { id, photo, lat, lng };
+  const data = { id, photo, lat, lng, action: editing ? 'update' : 'add' };
   for (const k of ['name','phone','address','note','pin']) data[k] = $(k).value.trim();
   try {
     const res = await fetch(API, { method:'POST', body: JSON.stringify(data) });
@@ -100,8 +106,7 @@ $('f').onsubmit = async e => {
     if (!out.ok) throw new Error(out.error);
     try { localStorage.setItem('pin', data.pin); } catch(e) {}
     $('f').reset();
-    photo = lat = lng = ''; id = newId();
-    $('preview').hidden = true; $('pos').textContent = 'Chưa có vị trí';
+    delete photos[data.id]; clearForm();
     view(false); await load();
     $('status').textContent = 'Đã lưu khách hàng.';
   } catch (err) {
@@ -114,27 +119,46 @@ let rows = [];
 // Gõ không dấu vẫn tìm được
 const plain = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/gi,'d').toLowerCase();
 
-function link(box, text, href, cls){
-  const a = document.createElement('a');
-  a.textContent = text; a.href = href; a.className = cls || '';
-  box.append(a);
+const ICON = {
+  go: 'M3 11 21 3l-8 18-2-8z',
+  call: 'M5 4h4l2 5-3 2a12 12 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4'
+};
+function action(box, icon, label, href){
+  const el = document.createElement(href ? 'a' : 'button');
+  if (href) el.href = href; else el.type = 'button';
+  el.setAttribute('aria-label', label); el.title = label;
+  el.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + ICON[icon] + '"/></svg>';
+  box.append(el);
+  return el;
+}
+
+async function picture(box, r){
+  const a = document.createElement('a'), img = document.createElement('img');
+  a.href = r.photo; img.alt = 'Đang tải ảnh…'; a.append(img); box.prepend(a);
+  try {
+    photos[r.id] ||= fetch(API, { method:'POST', body: JSON.stringify({ action:'photo', id:r.id, pin:$('pin').value.trim() }) })
+      .then(x => x.json()).then(o => { if (!o.ok || !o.data) throw new Error(); return o.data; });
+    img.src = await photos[r.id]; img.alt = 'Ảnh nhà khách';
+  } catch (e) { delete photos[r.id]; img.alt = 'Không tải được ảnh'; }
 }
 
 function show(){
   const q = plain($('q').value.trim());
-  if (!q) { $('results').replaceChildren(); $('status').textContent = ''; return; }
+  if (!q) { $('results').replaceChildren(); $('status').textContent = 'Tổng số: ' + rows.length + ' khách'; return; }
   const found = rows.filter(r => plain([r.name, r.phone, r.address].join(' | ')).includes(q));
-  $('status').textContent = found.length ? found.length + ' khách' : 'Không tìm thấy khách nào.';
-  $('results').replaceChildren(...found.slice(0, 50).map(r => {
+  $('status').textContent = found.length ? 'Tìm thấy ' + found.length + ' / ' + rows.length + ' khách' : 'Không tìm thấy khách nào.';
+  $('results').replaceChildren(...found.slice(0, 20).map(r => {
     const box = document.createElement('article');
     for (const t of [r.name, r.address, r.phone, r.note]) if (t) {
       const d = document.createElement('div'); d.textContent = t; box.append(d);
     }
+    if (r.photo) picture(box, r);
+    const bar = document.createElement('div'); bar.className = 'acts'; box.append(bar);
     const dest = r.lat && r.lng ? r.lat.replace(',','.') + ',' + r.lng.replace(',','.') : r.address;
-    link(box, r.lat && r.lng ? 'Chỉ đường' : 'Chỉ đường theo địa chỉ',
-      'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest), 'go');
-    if (r.phone) link(box, 'Gọi', 'tel:' + r.phone.replace(/[^0-9+]/g,''));
-    if (r.photo) link(box, 'Xem ảnh', r.photo);
+    action(bar, 'go', 'Chỉ đường', 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest));
+    if (r.phone) action(bar, 'call', 'Gọi', 'tel:' + r.phone.replace(/[^0-9+]/g,''));
+    action(bar, 'edit', 'Sửa thông tin').onclick = () => edit(r);
     return box;
   }));
 }
@@ -143,6 +167,7 @@ $('q').oninput = show;
 async function load(){
   const pin = $('pin').value.trim();
   if (!pin) { $('pinBox').hidden = false; $('status').textContent = 'Nhập mã bí mật để bắt đầu.'; return; }
+  $('pinBox').hidden = true;
   $('status').textContent = 'Đang tải danh sách…';
   try {
     const res = await fetch(API, { method:'POST', body: JSON.stringify({ action:'list', pin }) });
@@ -152,7 +177,7 @@ async function load(){
     rows = out.rows; $('pinBox').hidden = true; show();
   } catch (err) {
     $('status').textContent = 'Không tải được: ' + err.message + '. Kiểm tra mã và mạng rồi mở lại trang.';
-    $('pinBox').hidden = false;
+    $('pinBox').hidden = !err.message.includes('Sai mã');
   }
 }
 
@@ -160,7 +185,19 @@ function view(adding){
   $('f').hidden = !adding; $('find').hidden = adding; $('add').hidden = adding;
   scrollTo(0, 0);
 }
-$('add').onclick = () => { $('msg').textContent = ''; view(true); };
+function clearForm(){
+  $('f').reset(); photo = lat = lng = ''; id = newId(); editing = false;
+  $('preview').hidden = true; $('pos').textContent = 'Chưa có vị trí';
+  $('title').textContent = 'Thêm khách hàng'; $('msg').textContent = '';
+}
+function edit(r){
+  clearForm(); editing = true; id = r.id;
+  for (const k of ['name','phone','address','note']) $(k).value = r[k] || '';
+  $('title').textContent = 'Sửa thông tin';
+  $('pos').textContent = 'Giữ vị trí và ảnh cũ nếu không đổi';
+  view(true);
+}
+$('add').onclick = () => { clearForm(); view(true); };
 $('back').onclick = () => { view(false); load(); };
 $('pin').onchange = load;
 load();
