@@ -44,8 +44,8 @@ article a.go{display:block;padding:13px;border-radius:8px;background:var(--go);c
   <button type="button" id="gps">Lấy vị trí hiện tại</button>
   <div id="pos">Chưa có vị trí</div>
   <label>Tên khách<input id="name"></label>
-  <label>Số điện thoại<input id="phone" type="tel" required></label>
-  <label>Số nhà / địa chỉ<input id="address" required></label>
+  <label>Số điện thoại<input id="phone" type="tel"></label>
+  <label>Số nhà / địa chỉ<input id="address"></label>
   <label>Ghi chú<textarea id="note" rows="2"></textarea></label>
   <button id="save">Lưu khách hàng</button>
   <p id="msg" role="status"></p>
@@ -156,7 +156,7 @@ function show(){
     if (r.photo) picture(box, r);
     const bar = document.createElement('div'); bar.className = 'acts'; box.append(bar);
     const dest = r.lat && r.lng ? r.lat.replace(',','.') + ',' + r.lng.replace(',','.') : r.address;
-    action(bar, 'go', 'Chỉ đường', 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest));
+    if (dest) action(bar, 'go', 'Chỉ đường', 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest));
     if (r.phone) action(bar, 'call', 'Gọi', 'tel:' + r.phone.replace(/[^0-9+]/g,''));
     action(bar, 'edit', 'Sửa thông tin').onclick = () => edit(r);
     return box;
